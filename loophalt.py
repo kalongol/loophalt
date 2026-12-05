@@ -15,7 +15,7 @@ Usage:
                                     [--gitlab gl-sast-report.json]
                                     [--fix-dry]
                                     [--severity critical]
-                                    [--exclude dir1,dir2] [--no-color]
+                                    [--exclude DIRS] [--no-color]
                                     [--config .loophalt.json]
                                     [--baseline base.json]
                                     [--write-baseline base.json]
@@ -13939,6 +13939,22 @@ def scan_file(path, config=None, max_size_kb=None):
     return scan_lines(path, lang, lines, config)
 
 
+def _excludes_from_args(args):
+    """Flatten repeated/comma-separated --exclude values into one list.
+
+    ``--exclude`` used to be a plain ``store`` argument, so passing it twice
+    silently kept only the last value (issue #577). It now appends, and each
+    occurrence may still list several comma-separated names.
+    """
+    values = getattr(args, "exclude", None) or []
+    if isinstance(values, str):  # tolerate a hand-built Namespace
+        values = [values]
+    return [name.strip()
+            for value in values
+            for name in value.split(",")
+            if name.strip()]
+
+
 def scan_lines(path, lang, lines, config=None):
     """Scan already-read `lines` as `lang`, reported under `path`.
 
@@ -15511,8 +15527,9 @@ def build_parser():
                         "survives filtering (default: high); 'never' "
                         "always exits 0. Affects the exit code only, not "
                         "what --severity reports")
-    s.add_argument("--exclude", default="",
-                   help="comma-separated dir names to skip")
+    s.add_argument("--exclude", action="append", default=None, metavar="DIRS",
+                   help="dir names to skip; repeatable, and each value may "
+                        "list several comma-separated names")
     s.add_argument("--max-size", type=int, default=1024, metavar="KB",
                    help="skip files larger than KB kilobytes (default: "
                         "1024); 0 disables the size cap. Files with a "
@@ -15724,9 +15741,7 @@ def _scan_stdin(args):
         # --exclude, the config's exclude list and .loophaltignore,
         # relative to the config root — before reading any piped
         # bytes, so an excluded pipe is never slurped.
-        excludes = [e.strip()
-                    for e in getattr(args, "exclude", "").split(",")
-                    if e.strip()]
+        excludes = _excludes_from_args(args)
         excludes += config.get("exclude", [])
         rel = os.path.relpath(os.path.abspath(display_path),
                               os.path.abspath(config_root))
@@ -15873,7 +15888,7 @@ def main(argv=None):
     use_color = not args.no_color and sys.stdout.isatty()
     color = Color(use_color)
 
-    excludes = [e.strip() for e in args.exclude.split(",") if e.strip()]
+    excludes = _excludes_from_args(args)
     # --history: materialize every unique blob version from the repo's
     # git history into a temp tree and scan THAT; config/ignore still
     # come from the real root. Findings are re-labelled path@sha after

@@ -6770,6 +6770,42 @@ class TestFixtures(unittest.TestCase):
                 with self.subTest(pattern=pattern):
                     self.assertEqual(reported(pattern), everything)
 
+    def test_exclude_flag_is_repeatable(self):
+        """Issue #577: a repeated --exclude keeps every value.
+
+        It used to be a plain `store` argument, so `--exclude sub
+        --exclude keep` silently kept only `keep` and the files under
+        `sub` were scanned anyway.
+        """
+        vuln = 'API_KEY = "sk-live-abcdef1234567890"\n'
+        with tempfile.TemporaryDirectory() as d:
+            for sub in ("sub", os.path.join("sub", "inner"), "keep"):
+                os.makedirs(os.path.join(d, sub), exist_ok=True)
+                with open(os.path.join(d, sub, "evil.py"), "w") as fh:
+                    fh.write(vuln)
+
+            def reported(*args):
+                _proc, data = run_scan_full(d, *args)
+                self.assertIsNotNone(data, _proc.stderr)
+                return {f["path"] for f in data["findings"]}
+
+            # baseline: every file is scanned
+            self.assertEqual(len(reported()), 3)
+            # repeated flags exclude both names
+            self.assertEqual(reported("--exclude", "sub",
+                                      "--exclude", "keep"), set())
+            # the comma form keeps working
+            self.assertEqual(reported("--exclude", "sub,keep"), set())
+            # and a value may mix both spellings in one occurrence
+            self.assertEqual(reported("--exclude", "keep,sub"), set())
+            # a single flag still excludes just that directory
+            remaining = reported("--exclude", "sub")
+            self.assertEqual(len(remaining), 1,
+                             f"only keep/evil.py should remain, got {remaining}")
+            (only,) = remaining
+            self.assertTrue(only.endswith(os.path.join("keep", "evil.py")),
+                            f"expected keep/evil.py to survive, got {only}")
+
     def test_loophaltignore_negation(self):
         """Issue #45: a '!pattern' line in .loophaltignore re-includes
         a file inside an ignored directory — the last matching pattern
